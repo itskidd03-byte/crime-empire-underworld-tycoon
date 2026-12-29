@@ -39,6 +39,54 @@ cd android && ./gradlew assembleDebug
 
 After later web changes run `npm run build && npx cap sync android` before the Gradle build.
 
+## Real Estate: bigger warehouses and floors up to 6 stories
+
+Open the shop in build mode and pick the **⤢ Real Estate** tab. It has four blocks: your property, bigger warehouses, floors and shell wings. When you move or build, the game keeps every object you placed.
+
+### Bigger warehouses
+
+You buy the next warehouse in line, one step at a time. A bigger warehouse adds width on both sides and depth to the north. Your placed objects stay where they are, and the loading gate stays on the south side.
+
+| Warehouse | Floor | Price | Tier needed |
+| --- | --- | --- | --- |
+| Starter Shed | 40 × 30 m | free at start | Street Hustler |
+| Depot Warehouse | 56 × 36 m | $150,000 | Neighborhood Boss |
+| Harbor Warehouse | 76 × 45 m | $380,000 | Gang Leader |
+| Port Freight Terminal | 96 × 55 m | $850,000 | Kingpin |
+
+### Floors up to 6 stories
+
+Each floor plan adds the next story, with a full steel-concrete deck across the whole warehouse. Each story is 4 m high. You build the floors in order, from floor 2 to floor 6.
+
+| Floor | Price | Tier needed |
+| --- | --- | --- |
+| Floor 2 | $60,000 | Street Hustler |
+| Floor 3 | $120,000 | Neighborhood Boss |
+| Floor 4 | $220,000 | Block Captain |
+| Floor 5 | $380,000 | Crime Boss |
+| Floor 6 | $600,000 | Kingpin |
+
+Floor 6 makes the warehouse a 6-story tower. The outer walls, beams, lamps and safety lines grow with each new story.
+
+### Shell wings
+
+Shell wings weld an extra bay onto the ground floor: East Wing ($35,000), West Wing ($30,000), North Bay ($50,000, Neighborhood Boss), East Dock Extension ($110,000, Gang Leader), West Depot Extension ($150,000, Underboss) and Deep North Bay ($240,000, Syndicate Leader). They work together with your warehouse and floors.
+
+### Placing on upper floors
+
+- In build mode, the **LEVEL** button (or the **L** key) changes the floor: ground, floor 2, and so on to the top story.
+- You can use only a floor that is built. The game refuses a placement on a missing floor.
+- A floor above the ground needs a **Steel Staircase** or **Freight Elevator** in the warehouse. Without one, the game refuses the placement.
+- A 1-story warehouse still works the old way: place a **Loft Deck** (10 × 6 m at 4 m), switch the level to UPPER, and place objects on the deck.
+- Crew walk to the staircase or elevator and work on upper floors.
+- Storage crates and customer shelves stay on the ground floor.
+
+### Value, saves and layouts
+
+- Warehouse property and floors add 70% of their price to your empire value.
+- A layout saves your warehouse and your floors. You can load a layout only if your warehouse is big enough and all its floors are built. Old layouts without these values load as the Starter Shed with 1 story.
+- Old saves load as the Starter Shed with 1 story. Prestige resets your warehouse property, floors, objects and wings.
+
 ## Development
 
 ```bash
