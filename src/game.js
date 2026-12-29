@@ -13,7 +13,7 @@ import { createInitialState, normalizeState, makeEmployee, makeCandidate } from 
 import {
   warehouseBounds, placementConflicts, footprint, itemBaseY, obbOverlap, isUniqueOwned,
   itemUnlocked, computeFinance, wantedInfo, wantedLevel, heistChance, heistRoomPlaced,
-  isEmployeeAvailable, onAnyDeck, heatGainMult,
+  isEmployeeAvailable, onAnyDeck, heatGainMult, floorY, warehouseFloors, warehouseViewRadius,
 } from './logic.js';
 import { simMethods } from './sim.js';
 import { actionMethods } from './actions.js';
@@ -206,7 +206,7 @@ export class Game {
 
   rebuildWarehouseShell() {
     const b = warehouseBounds(this.state);
-    this.world.rebuildShell(b);
+    this.world.rebuildShell(b, warehouseFloors(this.state));
     this.buildBounds = b;
   }
 
@@ -232,7 +232,7 @@ export class Game {
     this.vehicleDriver = null; this.vehiclePassenger = null;
     const c = this.centerOfWarehouse();
     this.cam.target.set(c.x, 0.9, c.z + 0.4);
-    this.cam.radius = clamp(52 + (this.state.expansions.length * 2), 52, 78);
+    this.cam.radius = warehouseViewRadius(this.state);
     this.refreshEmployeeVisibility();
     this.finance = computeFinance(this.state, this.simTime);
     this.updateSelectionRing();
@@ -416,7 +416,7 @@ export class Game {
     const def = CATALOG_BY_ID[item.type];
     if (!def) { this.selRing.visible = false; return; }
     const g = this.selRing, pad = 0.24, w = def.w + pad, d = def.d + pad;
-    const y = def.platform ? LOFT_Y + 0.1 : (item.level === 1 ? LOFT_Y : 0) + 0.045;
+    const y = def.platform ? LOFT_Y + 0.1 : floorY(item.level) + 0.045;
     g.position.set(item.x, y, item.z); g.rotation.y = item.rot || 0;
     const [e0, e1, e2, e3] = g.userData.edges;
     e0.scale.set(w, 1, 1); e0.position.set(0, 0, d / 2);
@@ -456,11 +456,15 @@ export class Game {
     const rect = this.canvas.getBoundingClientRect();
     this.ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.ray.setFromCamera(this.ndc, this.camera);
-    const hits = this.ray.intersectObjects(this.itemRoot.children, true);
+    const targets = this.itemRoot.children.concat(this.world && this.world.slabs ? this.world.slabs : []);
+    const hits = this.ray.intersectObjects(targets, true);
     for (const hit of hits) {
       let o = hit.object;
+      // A floor deck hides anything below it.
+      if (o && o.userData && o.userData.slab) return null;
       while (o && !o.userData.itemUid) o = o.parent;
       if (o && o.userData.itemUid) return o.userData.itemUid;
+      return null;
     }
     return null;
   }
@@ -589,17 +593,17 @@ export class Game {
     pl.x = x; pl.z = z; pl.conflicts = strict; pl.overlap = strict.overlaps.length > 0;
     const reasons = [];
     if (warnings.bounds) reasons.push('Outside warehouse bounds');
-    if (warnings.needDeck) reasons.push(pl.level === 1 ? 'Upper items need a Loft Deck beneath them' : 'Needs support');
-    if (warnings.outsideDeck) reasons.push('Build a Staircase or Elevator to unlock the upper level');
+    if (warnings.needDeck) reasons.push(pl.level === 1 ? 'Upper items need a Loft Deck beneath them, or build Floor 2 in Real Estate' : `Build Floor ${pl.level + 1} in Real Estate first`);
+    if (warnings.outsideDeck) reasons.push('Build a Staircase or Elevator to use upper floors');
     if (strict.overlaps.length > 0) reasons.push(s.freePlacement ? 'Overlap warning' : 'Overlaps another object');
     if (!affordable) reasons.push('Not enough cash');
     pl.reasons = reasons;
     pl.valid = reasons.length === 0;
     // ghost pose + colour
-    const baseY = def.platform ? 0 : (pl.level === 1 ? LOFT_Y : 0) + pl.y;
+    const baseY = def.platform ? 0 : floorY(pl.level) + pl.y;
     const g = this.ghost;
     g.group.position.set(x, baseY, z); g.group.rotation.y = pl.rot;
-    const ringY = (pl.level === 1 || def.platform) ? LOFT_Y + 0.04 : 0.04;
+    const ringY = (def.platform ? LOFT_Y : floorY(pl.level)) + 0.04;
     g.marker.position.set(x, ringY, z); g.marker.rotation.y = pl.rot;
     const col = !pl.valid ? 0xff3349 : pl.overlap ? 0xffb13b : 0x4ee6c0;
     this.ghostMat.color.setHex(col);
@@ -628,7 +632,7 @@ export class Game {
     const pl = this.placing;
     if (!pl) return;
     if (!pl.def.heightAdjust) { this.toast('This object sits on the floor. Only wall, decor and ceiling items can change height.', 'info'); return; }
-    const maxY = pl.level === 1 ? 2.6 : 6.4 - (pl.def.h || 0.5);
+    const maxY = pl.level > 0 ? 2.6 : 6.4 - (pl.def.h || 0.5);
     pl.y = clamp(Math.round((pl.y + delta) * 100) / 100, 0, maxY);
     this.updateGhostAt(pl.x, pl.z);
   }
@@ -637,10 +641,15 @@ export class Game {
     const pl = this.placing;
     if (!pl) return;
     if (pl.def.platform || pl.def.levelAccess) { this.toast('Loft Decks and level access structures must sit on the ground level.', 'info'); return; }
-    pl.level = pl.level === 1 ? 0 : 1;
-    pl.y = Math.min(pl.y, pl.level === 1 ? 2.6 : pl.y);
+    const stories = warehouseFloors(this.state);
+    // A 1-story warehouse still offers the old UPPER (loft deck) mode.
+    const top = Math.max(1, stories - 1);
+    pl.level = ((pl.level || 0) + 1) % (top + 1);
+    pl.y = Math.min(pl.y, pl.level > 0 ? 2.6 : pl.y);
     this.updateGhostAt(pl.x, pl.z);
-    this.toast(pl.level === 1 ? 'Placing on UPPER level (+4 m). Needs a Loft Deck and level access.' : 'Placing on GROUND level.', 'info');
+    if (pl.level === 0) this.toast('Placing on GROUND floor.', 'info');
+    else if (stories > 1) this.toast(`Placing on FLOOR ${pl.level + 1} of ${stories} (+${floorY(pl.level)} m).`, 'info');
+    else this.toast('Placing on UPPER level (+4 m). Needs a Loft Deck and level access.', 'info');
   }
 
   updateGhostFromPointer(clientX, clientY) {
@@ -649,7 +658,7 @@ export class Game {
     const rect = this.canvas.getBoundingClientRect();
     this.ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.ray.setFromCamera(this.ndc, this.camera);
-    const planeY = pl.level === 1 ? LOFT_Y : 0;
+    const planeY = floorY(pl.level);
     this._plane.set(UP, -planeY);
     const hit = this.ray.ray.intersectPlane(this._plane, this._v3);
     if (!hit) return false;

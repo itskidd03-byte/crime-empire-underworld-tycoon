@@ -10,7 +10,7 @@ import {
   computeFinance, warehouseBounds, isEmployeeAvailable, wantedLevel, wantedInfo, heatGainMult,
   heistChance, bestVehicleHeistBonus, heistRoomPlaced, footprint, placementConflicts, itemBaseY,
   employeeEffectiveEfficiency, bestCrewForRole, onAnyDeck, pointInDeck,
-  shelfCap, heistEscapeChance, turfIncomePerMin, repairCost, findMission, hasPerk, hurtDuration, candidateSlots, districtRivalStrength,
+  shelfCap, heistEscapeChance, turfIncomePerMin, repairCost, findMission, hasPerk, hurtDuration, candidateSlots, districtRivalStrength, floorY,
 } from './logic.js';
 import { makeCandidate, makeContracts, freshDayStats } from './state.js';
 export const HEIST_DISTRICTS = { jewelry: 'commercial', armored: 'industrial', mansion: 'wealthy', bank: 'downtown', gallery: 'entertainment', warehouse: 'industrial', casino: 'entertainment' };
@@ -678,7 +678,7 @@ export const simMethods = {
     const d = Math.hypot(dx, dz) || 1;
     const step = Math.min(d, speed * dt);
     actor.pos.x += (dx / d) * step; actor.pos.z += (dz / d) * step;
-    actor.pos.y = actor.level === 1 ? 4.0 : 0;
+    actor.pos.y = floorY(actor.level);
     actor.char.group.position.copy(actor.pos);
     actor.char.group.rotation.y = Math.atan2(dx, dz);
     actor.char.setMode(mode, speed);
@@ -692,7 +692,7 @@ export const simMethods = {
       actor.pos.y = tr.fromY + (tr.toY - tr.fromY) * k;
       actor.char.group.position.copy(actor.pos);
       actor.char.setMode('idle'); actor.char.update(dt, time);
-      if (tr.t <= 0) { actor.level = tr.toLevel; actor.pos.y = actor.level === 1 ? 4.0 : 0; actor.transit = null; }
+      if (tr.t <= 0) { actor.level = tr.toLevel; actor.pos.y = floorY(actor.level); actor.transit = null; }
       return false;
     }
     if ((actor.level || 0) !== (targetLevel || 0)) {
@@ -703,13 +703,13 @@ export const simMethods = {
         this.walkActorStep(actor, a.x, a.z, speed, dt, mode === 'carry' ? 'carry' : 'walk', time);
         return false;
       }
-      actor.transit = { t: 0.85, dur: 0.85, fromLevel: actor.level || 0, toLevel: targetLevel, fromY: actor.level === 1 ? 4.0 : 0, toY: targetLevel === 1 ? 4.0 : 0.01 };
+      actor.transit = { t: 0.85, dur: 0.85, fromLevel: actor.level || 0, toLevel: targetLevel, fromY: floorY(actor.level), toY: floorY(targetLevel) };
       actor.char.setMode('idle'); actor.char.group.position.copy(actor.pos);
       return false;
     }
     const dx = tx - actor.pos.x, dz = tz - actor.pos.z, d = Math.hypot(dx, dz);
     if (d < 0.16) {
-      actor.pos.x = tx; actor.pos.z = tz; actor.pos.y = (actor.level || 0) === 1 ? 4.0 : 0;
+      actor.pos.x = tx; actor.pos.z = tz; actor.pos.y = floorY(actor.level);
       actor.char.group.position.copy(actor.pos);
       return true;
     }
@@ -735,7 +735,7 @@ export const simMethods = {
       if (actor.state === 'heistOut') {
         const idx = Math.max(0, s.employees.findIndex((x) => x.id === e.id));
         const dockX = -4.4 + (idx % 4) * 0.85, dockZ = 16.2;
-        if ((actor.level || 0) === 1) { this.stepActor(actor, actor.pos.x, actor.pos.z, 0, 2.6, dt, 'run', time); continue; }
+        if ((actor.level || 0) > 0) { this.stepActor(actor, actor.pos.x, actor.pos.z, 0, 2.6, dt, 'run', time); continue; }
         let tx = dockX, tz = dockZ;
         if (actor.pos.z < 13.5) { tx = clamp(actor.pos.x * 0.3, -3.6, 3.6); tz = 13.9; }
         const arrived = this.stepActor(actor, tx, tz, 0, 2.6, dt, 'run', time);
@@ -751,7 +751,7 @@ export const simMethods = {
         const idx = Math.max(0, s.employees.findIndex((x) => x.id === e.id));
         const sx = clamp(-4 + (idx % 5) * 2, b.xMin + 1.4, b.xMax - 1.4);
         const sz = Math.min(b.zMax - 1.6, 12.8 + Math.floor(idx / 5) * 1.2);
-        const far = (actor.level || 0) === 1 || Math.hypot(sx - actor.pos.x, sz - actor.pos.z) > 0.3;
+        const far = (actor.level || 0) > 0 || Math.hypot(sx - actor.pos.x, sz - actor.pos.z) > 0.3;
         if (far) { this.stepActor(actor, sx, sz, 0, baseSpeed * 1.55, dt, 'run', time); continue; }
         actor.pos.x = sx; actor.pos.z = sz; actor.pos.y = 0;
         actor.char.group.position.copy(actor.pos); actor.char.group.rotation.y = 0;
@@ -773,7 +773,7 @@ export const simMethods = {
         }
         actor.workUid = null;
         if (actor.transit) { this.stepActor(actor, actor.pos.x, actor.pos.z, actor.level, baseSpeed, dt, 'walk', time); continue; }
-        if (actor.level === 1) { this.stepActor(actor, actor.pos.x, actor.pos.z, 0, baseSpeed, dt, 'walk', time); continue; }
+        if ((actor.level || 0) > 0) { this.stepActor(actor, actor.pos.x, actor.pos.z, 0, baseSpeed, dt, 'walk', time); continue; }
         if (actor.state === 'roaming' && actor.dest) {
           const arrived = this.stepActor(actor, actor.dest.x, actor.dest.z, 0, 1.28, dt, 'walk', time);
           if (arrived) { actor.state = 'idle'; actor.timer = randRange(2.5, 7); }
@@ -819,7 +819,7 @@ export const simMethods = {
         if (!a) { actor.state = 'idle'; continue; }
         const arrived = this.stepActor(actor, a.x, a.z, a.level, baseSpeed, dt, 'walk', time);
         if (arrived) {
-          actor.state = 'working'; actor.wait = randRange(7, 11); actor.level = a.level; actor.pos.y = a.level === 1 ? 4.0 : 0;
+          actor.state = 'working'; actor.wait = randRange(7, 11); actor.level = a.level; actor.pos.y = floorY(a.level);
           actor.char.group.position.copy(actor.pos);
           actor.char.group.rotation.y = Math.atan2(item.x - actor.pos.x, item.z - actor.pos.z);
           e.status = 'working';

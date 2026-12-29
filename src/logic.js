@@ -1,5 +1,5 @@
 import {
-  CATALOG_BY_ID, PRESTIGE_TIERS, EXPANSIONS, DAY_LENGTH, RANKS, LOFT_Y,
+  CATALOG_BY_ID, PRESTIGE_TIERS, EXPANSIONS, DAY_LENGTH, RANKS, LOFT_Y, FLOOR_H, MAX_FLOORS, ESTATES, FLOOR_PLANS,
   DISTRICTS, HEAT_THRESHOLDS, WANTED_LABELS, VEHICLE_BY_ID, HEIST_ROLES, HEISTS, clamp,
   FLEET_UPGRADES, TRAINING,
 } from './data.js';
@@ -75,8 +75,18 @@ export function heistEscapeChance(state, diff, crewIds = []) {
 // Warehouse bounds and expansion helpers
 // ---------------------------------------------------------------------------
 
+// Height of one floor. Level 0 is the ground floor, level 1 is +4 m, level 5 is +20 m.
+export function floorY(level) { return Math.max(0, Math.round(Number(level) || 0)) * FLOOR_H; }
+// Which warehouse property the player owns (index in ESTATES).
+export function estateIndex(state) { return clamp(Math.round(Number(state && state.estate) || 0), 0, ESTATES.length - 1); }
+// How many stories the warehouse has (1..6).
+export function warehouseFloors(state) { return clamp(Math.round(Number(state && state.floors) || 1), 1, MAX_FLOORS); }
+// True when a full floor slab exists at this level (level 0 is always built).
+export function floorBuilt(state, level) { return (level || 0) <= 0 || warehouseFloors(state) > level; }
+
 export function warehouseBounds(state) {
-  const b = { xMin: -20, xMax: 20, zMin: -15, zMax: 15 };
+  const est = ESTATES[estateIndex(state)];
+  const b = { xMin: -est.halfW, xMax: est.halfW, zMin: -est.depth, zMax: 15 };
   for (const id of state.expansions || []) {
     const e = EXPANSIONS.find((x) => x.id === id);
     if (!e) continue;
@@ -84,6 +94,12 @@ export function warehouseBounds(state) {
     b.zMin -= e.dz;
   }
   return b;
+}
+
+// Camera distance that fits the whole warehouse footprint on screen.
+export function warehouseViewRadius(state) {
+  const b = warehouseBounds(state);
+  return clamp(Math.max(b.xMax - b.xMin, b.zMax - b.zMin) * 1.3, 52, 140);
 }
 
 export function nextBayInfo(state, id) {
@@ -108,7 +124,7 @@ export function footprint(def, rot = 0) {
 
 export function itemBaseY(item, def) {
   if (def.platform) return 0;
-  return (item.level === 1 ? LOFT_Y : 0) + (item.y || 0);
+  return floorY(item.level) + (item.y || 0);
 }
 
 export function itemYRanges(item, def) {
@@ -172,12 +188,18 @@ export function placementConflicts(state, candidate, def, opts = {}) {
     if (candidate.x - ex < bounds.xMin + 0.12 || candidate.x + ex > bounds.xMax - 0.12 ||
         candidate.z - ez < bounds.zMin + 0.12 || candidate.z + ez > bounds.zMax - 0.2) conflicts.bounds = true;
   }
-  if (candidate.level === 1) {
-    const deck = onAnyDeck(state, candidate.x, candidate.z, candidate.rot, def, candidate.uid || null);
-    if (!deck) conflicts.needDeck = true;
-    else {
-      const access = state.items.some((it) => { const d = CATALOG_BY_ID[it.type]; return d && d.levelAccess; });
+  if (candidate.level >= 1) {
+    // Crew and objects need a staircase or elevator to use any upper floor.
+    const access = state.items.some((it) => { const d = CATALOG_BY_ID[it.type]; return d && d.levelAccess; });
+    if (floorBuilt(state, candidate.level)) {
       if (!access) conflicts.outsideDeck = true; // reuse flag as "no level access"
+    } else if (candidate.level === 1) {
+      // 1-story warehouse: the old Loft Deck rule still works.
+      const deck = onAnyDeck(state, candidate.x, candidate.z, candidate.rot, def, candidate.uid || null);
+      if (!deck) conflicts.needDeck = true;
+      else if (!access) conflicts.outsideDeck = true;
+    } else {
+      conflicts.needDeck = true; // that floor has not been built yet
     }
   }
   if (ignoreCollision) return conflicts;
@@ -360,7 +382,11 @@ export function computeFinance(state, simTime = 0) {
   const stockUnits = Object.values(state.stock || {}).reduce((a, b) => a + b, 0);
   const stockValue = stockUnits * 140;
   const cash = state.cash || 0, bank = state.bank || 0;
-  const businessValue = itemValue + vehicleValue + stockValue;
+  // Money put into the warehouse property and floors keeps part of its value.
+  let propertySpend = ESTATES[estateIndex(state)].cost || 0;
+  for (const p of FLOOR_PLANS) if (p.floor <= warehouseFloors(state)) propertySpend += p.cost;
+  const propertyValue = Math.round(propertySpend * 0.7);
+  const businessValue = itemValue + vehicleValue + stockValue + propertyValue;
   const empireValue = cash + bank + businessValue;
   const runEarned = state.stats?.runEarned || 0;
   const rawPP = Math.floor(Math.max(0, (empireValue - 60000) / 8000) + runEarned / 18000 + turf.length * 1.5);
@@ -379,7 +405,7 @@ export function computeFinance(state, simTime = 0) {
   return {
     tier, bonuses, turf, turfBonus, turfIncome, incomeMult, demand, shutdown, grossPerMin, wagesPerMin, overheadPerMin,
     netPerMin, wagesPerDay, overheadPerDay, dayNet: netPerMin * DAY_LENGTH, breakdown, itemValue, vehicleValue,
-    stockValue, businessValue, empireValue, gain, nextTier, canPrestige, wagesPerDayTotal: wagesPerDay,
+    stockValue, propertyValue, businessValue, empireValue, gain, nextTier, canPrestige, wagesPerDayTotal: wagesPerDay,
     heatPerMin, heatMult: heatGainMult(state), raidReduction, heistRoom: heistRoomPlaced(state),
     hourlyGross: grossPerMin * 60, hourlyNet: netPerMin * 60,
   };

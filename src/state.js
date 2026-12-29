@@ -1,6 +1,6 @@
 import {
   OFFICIALS, RIVALS, DISTRICTS, RANKS, SPECIALIZATIONS, STOCK_META, CATALOG_BY_ID,
-  CREW_TRAIT_IDS, CONTRACT_TYPES, PRESTIGE_TIERS, GOALS, SAFEHOUSE_UPGRADES, STORE_UPGRADES, TRAINING, FLEET_UPGRADES,
+  CREW_TRAIT_IDS, CONTRACT_TYPES, PRESTIGE_TIERS, GOALS, SAFEHOUSE_UPGRADES, STORE_UPGRADES, TRAINING,   FLEET_UPGRADES, MAX_FLOORS, ESTATES,
   clamp, randInt, pick, uid,
 } from './data.js';
 import { randomLook } from './models.js';
@@ -154,6 +154,8 @@ export function createInitialState(quality = 'high') {
     rivals: makeRivals(),
     districts: makeDistricts(),
     expansions: [],
+    estate: 0,
+    floors: 1,
     heists: [],
     activeHeists: [],
     lastHeistResult: null,
@@ -235,6 +237,8 @@ export function normalizeState(saved, quality = 'high') {
   if (!Array.isArray(s.heists)) s.heists = [];
   if (!Array.isArray(s.activeHeists)) s.activeHeists = [];
   if (!Array.isArray(s.expansions)) s.expansions = [];
+  s.estate = clamp(Math.round(Number(s.estate) || 0), 0, ESTATES.length - 1);
+  s.floors = clamp(Math.round(Number(s.floors) || 1), 1, MAX_FLOORS);
   for (const e of s.employees) {
     if (!CREW_TRAIT_IDS.includes(e.trait)) e.trait = pick(CREW_TRAIT_IDS);
     if (!e.look) e.look = randomLook();

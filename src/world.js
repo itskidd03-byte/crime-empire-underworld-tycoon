@@ -78,26 +78,32 @@ export function createWorld(scene, renderer, quality) {
   gateLight.userData.base = 55; root.add(gateLight);
 
   let ceilingBulbMats = [];
+  let slabs = [];
+  let shadowExtent = 46;
 
   function disposeGroup(g) {
     g.traverse((o) => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
     g.clear();
   }
 
-  function rebuildShell(bounds) {
+  function rebuildShell(bounds, floors = 1) {
     disposeGroup(shell);
     ceilingBulbMats = [];
+    slabs.length = 0;
+    const stories = Math.max(1, Math.min(6, Math.round(Number(floors) || 1)));
     const { xMin, xMax, zMin, zMax } = bounds;
     const w = xMax - xMin, d = zMax - zMin, cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
-    const H = 7.6;
+    // Each lower story is 4 m clear. The top story keeps the tall 7.6 m roof space.
+    const H = 7.6 + (stories - 1) * 4.0;
+    shadowExtent = Math.max(46, Math.max(w, d) * 0.62);
 
     // floor
     floor.scale.set(w + 0.5, 1, d + 0.5);
     floor.position.set(cx, -0.1, cz);
     floorMat.map.repeat.set(w / 6.2, d / 6.2);
 
-    const wallMat = new THREE.MeshStandardMaterial({ map: clonedTex(TEX.corrugated, Math.max(1, w / 5), 2.4), color: 0x9ba3ab, metalness: 0.42, roughness: 0.7 });
-    const wallMatSide = new THREE.MeshStandardMaterial({ map: clonedTex(TEX.corrugated, Math.max(1, d / 5), 2.4), color: 0x8d969e, metalness: 0.42, roughness: 0.7 });
+    const wallMat = new THREE.MeshStandardMaterial({ map: clonedTex(TEX.corrugated, Math.max(1, w / 5), Math.max(2.4, H / 3.2)), color: 0x9ba3ab, metalness: 0.42, roughness: 0.7 });
+    const wallMatSide = new THREE.MeshStandardMaterial({ map: clonedTex(TEX.corrugated, Math.max(1, d / 5), Math.max(2.4, H / 3.2)), color: 0x8d969e, metalness: 0.42, roughness: 0.7 });
     const brickBase = new THREE.MeshStandardMaterial({ map: clonedTex(TEX.brick, Math.max(2, w / 3), 0.6), roughness: 0.92 });
     const brickBaseSide = new THREE.MeshStandardMaterial({ map: clonedTex(TEX.brick, Math.max(2, d / 3), 0.6), roughness: 0.92 });
 
@@ -190,37 +196,75 @@ export function createWorld(scene, renderer, quality) {
     plate(shell, 'CRIME EMPIRE', 0, 6.8, zMax + 0.88, 7.5, 1.12, { sub: 'LOADING BAY 01 // UNDERWORLD TYCOON', size: 62, bg: '#0e1014', fg: '#f0c15a', border: '#c92f4a' });
     for (const s of [-1, 1]) B(shell, 0.2, 1.6, 0.2, MAT.darkSteel, s * 6.2, 6.7, zMax + 0.5);
 
-    // ---- roof trusses (open-top industrial shed) ----
-    for (let z = zMin + 2.2; z < zMax - 1; z += 6.2) {
-      B(shell, w + 0.3, 0.32, 0.22, MAT.darkSteel, cx, 7.42, z);
-      B(shell, w + 0.1, 0.14, 0.14, MAT.steel, cx, 6.98, z);
-      for (let x = xMin + 2; x < xMax - 1; x += 4.2) B(shell, 0.1, 0.46, 0.1, MAT.gunmetal, x, 7.18, z);
+    // ---- extra stories: ring beams, full floor decks, underside girders ----
+    if (stories > 1) {
+      const slabMat = new THREE.MeshStandardMaterial({ color: 0x5c636c, roughness: 0.82, metalness: 0.25 });
+      const edgeMat = flatMat('#d6a93b');
+      const laneMat = flatMat('#8b9096');
+      for (let k = 1; k < stories; k++) {
+        const y = k * 4.0;
+        // ring beam around the shell at this floor line
+        const beamY = y + 0.16;
+        B(shell, T + 0.18, 0.32, d + T * 2 + 0.18, MAT.darkSteel, xMin - T / 2, beamY, cz);
+        B(shell, T + 0.18, 0.32, d + T * 2 + 0.18, MAT.darkSteel, xMax + T / 2, beamY, cz);
+        B(shell, w + T * 2 + 0.18, 0.32, T + 0.18, MAT.darkSteel, cx, beamY, zMin - T / 2);
+        for (const s of [-1, 1]) {
+          const x0 = s < 0 ? xMin : gateHalf + 0.4, x1 = s < 0 ? -gateHalf - 0.4 : xMax;
+          if (x1 - x0 > 0.1) B(shell, x1 - x0, 0.32, T + 0.18, MAT.darkSteel, (x0 + x1) / 2, beamY, zMax + T / 2);
+        }
+        // full floor deck (top surface at y = k * 4 m)
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.28, d), slabMat);
+        slab.position.set(cx, y - 0.14, cz);
+        slab.receiveShadow = true; slab.castShadow = true; slab.userData.slab = true;
+        shell.add(slab); slabs.push(slab);
+        // underside girders
+        const nbx = Math.max(2, Math.round(w / 8));
+        for (let i = 1; i < nbx; i++) B(shell, 0.34, 0.3, d - 0.4, MAT.darkSteel, xMin + i * (w / nbx), y - 0.43, cz);
+        const nbz = Math.max(2, Math.round(d / 8));
+        for (let j = 1; j < nbz; j++) B(shell, w - 0.4, 0.24, 0.3, MAT.gunmetal, cx, y - 0.4, zMin + j * (d / nbz));
+        // safety lines and lane on the deck
+        B(shell, w - 1.0, 0.012, 0.12, edgeMat, cx, y + 0.008, zMin + 0.55);
+        B(shell, w - 1.0, 0.012, 0.12, edgeMat, cx, y + 0.008, zMax - 0.55);
+        B(shell, 0.12, 0.012, d - 1.0, edgeMat, xMin + 0.55, y + 0.008, cz);
+        B(shell, 0.12, 0.012, d - 1.0, edgeMat, xMax - 0.55, y + 0.008, cz);
+        for (let z = zMax - 4.2; z > zMin + 2.5; z -= 2.8) B(shell, 0.16, 0.012, 1.3, laneMat, 0, y + 0.008, z);
+      }
     }
-    for (const x of [xMin + 2.4, cx, xMax - 2.4]) B(shell, 0.2, 0.26, d, MAT.darkSteel, x, 7.6, cz);
 
-    // ---- pendant work lamps (visual) ----
+    // ---- roof trusses (open-top industrial shed at the top story) ----
+    for (let z = zMin + 2.2; z < zMax - 1; z += 6.2) {
+      B(shell, w + 0.3, 0.32, 0.22, MAT.darkSteel, cx, H - 0.18, z);
+      B(shell, w + 0.1, 0.14, 0.14, MAT.steel, cx, H - 0.62, z);
+      for (let x = xMin + 2; x < xMax - 1; x += 4.2) B(shell, 0.1, 0.46, 0.1, MAT.gunmetal, x, H - 0.42, z);
+    }
+    for (const x of [xMin + 2.4, cx, xMax - 2.4]) B(shell, 0.2, 0.26, d, MAT.darkSteel, x, H, cz);
+
+    // ---- pendant work lamps (visual), one row of lamps per story ----
     const nx = Math.max(2, Math.round(w / 9.5)), nz = Math.max(2, Math.round(d / 7.5));
-    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-      const x = xMin + (i + 0.5) * (w / nx), z = zMin + (j + 0.5) * (d / nz);
-      if (Math.abs(x) < 7 && z > zMax - 6) continue;
-      const y = 6.9;
-      CY(shell, 0.025, 0.025, 0.7, MAT.darkSteel, x, y + 0.1, z, 6);
-      CONE(shell, 0.72, 0.42, MAT.gunmetal, x, y - 0.45, z, 18, Math.PI);
-      const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe3ad, toneMapped: false });
-      ceilingBulbMats.push(bulbMat);
-      const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.05, 18), bulbMat);
-      bulb.position.set(x, y - 0.64, z); shell.add(bulb);
-      SP(shell, 0.1, MAT.warmGlow, x, y - 0.58, z);
+    for (let k = 0; k < stories; k++) {
+      const y = stories === 1 ? 6.9 : (k === stories - 1 ? H - 0.78 : (k + 1) * 4.0 - 0.72);
+      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+        const x = xMin + (i + 0.5) * (w / nx), z = zMin + (j + 0.5) * (d / nz);
+        if (k === 0 && Math.abs(x) < 7 && z > zMax - 6) continue;
+        CY(shell, 0.025, 0.025, 0.7, MAT.darkSteel, x, y + 0.1, z, 6);
+        CONE(shell, 0.72, 0.42, MAT.gunmetal, x, y - 0.45, z, 18, Math.PI);
+        const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe3ad, toneMapped: false });
+        ceilingBulbMats.push(bulbMat);
+        const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.05, 18), bulbMat);
+        bulb.position.set(x, y - 0.64, z); shell.add(bulb);
+        SP(shell, 0.1, MAT.warmGlow, x, y - 0.58, z);
+      }
     }
 
     // update interior light positions
+    const low = stories > 1;
     const lights = [
-      [xMin + w * 0.26, 5.7, zMin + d * 0.3], [xMin + w * 0.74, 5.7, zMin + d * 0.3],
-      [xMin + w * 0.26, 5.7, zMin + d * 0.74], [xMin + w * 0.74, 5.7, zMin + d * 0.74],
+      [xMin + w * 0.26, low ? 2.9 : 5.7, zMin + d * 0.3], [xMin + w * 0.74, low ? 2.9 : 5.7, zMin + d * 0.3],
+      [xMin + w * 0.26, low ? H - 4.2 : 5.7, zMin + d * 0.74], [xMin + w * 0.74, low ? H - 4.2 : 5.7, zMin + d * 0.74],
     ];
     interiorLights.forEach((l, i) => { l.position.set(...lights[i]); });
-    neonLight.position.set(cx, 4.6, zMin + 1.3);
-    gateLight.position.set(0, 4.2, zMax - 1.6);
+    neonLight.position.set(cx, low ? 2.9 : 4.6, zMin + 1.3);
+    gateLight.position.set(0, low ? 3.1 : 4.2, zMax - 1.6);
   }
 
   // ---------------- loading yard + apron ----------------
@@ -330,8 +374,9 @@ export function createWorld(scene, renderer, quality) {
     atmo.sun.color.copy(sunColorNight).lerp(sunColorDusk, clamp(duskAmt * 1.5, 0, 1)).lerp(sunColorDay, clamp((colMix - 0.25) * 1.6, 0, 1));
     atmo.sun.intensity = ((day > 0.02 ? (0.35 + day * 2.15) : 0.18) * q.sun) + (env.weather === 'storm' ? Math.random() * 0.25 : 0);
     if (atmo.sun.castShadow) {
-      atmo.sun.shadow.camera.left = -46; atmo.sun.shadow.camera.right = 46;
-      atmo.sun.shadow.camera.top = 46; atmo.sun.shadow.camera.bottom = -46;
+      const se = shadowExtent;
+      atmo.sun.shadow.camera.left = -se; atmo.sun.shadow.camera.right = se;
+      atmo.sun.shadow.camera.top = se; atmo.sun.shadow.camera.bottom = -se;
       atmo.sun.shadow.camera.updateProjectionMatrix();
     }
     // interior lights brighten when dark or stormy
@@ -350,10 +395,10 @@ export function createWorld(scene, renderer, quality) {
     }
   }
 
-  rebuildShell({ xMin: -20, xMax: 20, zMin: -15, zMax: 15 });
+  rebuildShell({ xMin: -20, xMax: 20, zMin: -15, zMax: 15 }, 1);
 
   return {
-    root, shell, yard, floor, floorMat, atmo, interiorLights, neonLight, gateLight,
+    root, shell, yard, floor, floorMat, atmo, interiorLights, neonLight, gateLight, slabs,
     rebuildShell, applyAtmosphere,
     get lastEnv() { return lastEnv; },
     lightCount: interiorLights.length + 2,

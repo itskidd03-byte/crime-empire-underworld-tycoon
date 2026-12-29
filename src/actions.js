@@ -2,13 +2,14 @@ import {
   CATALOG_BY_ID, EXPANSIONS, PRESTIGE_TIERS, RANKS, GIFT_COST, FAVORS, VEHICLES, VEHICLE_BY_ID,
   VEHICLE_UPGRADES, MAX_UPGRADE_LEVEL, GEAR, HEISTS, HEIST_DIFFICULTIES, HEIST_ROLES, DISTRICTS_BY_ID,
   STOCK_META, SAVE_KEY, SAVE_SLOT_COUNT, STATION_STOCK, DAY_LENGTH, HEAT_THRESHOLDS, LOFT_Y, QUALITY_PRESETS,
-  TRAINING, FLEET_MAX_LEVEL, FLEET_UPGRADES, GOALS, CONTRACT_TYPES, SAFEHOUSE_UPGRADES, STORE_UPGRADES, uid, clamp, randInt, randRange, pick, fmtTime, money,
+  TRAINING, FLEET_MAX_LEVEL, FLEET_UPGRADES, GOALS, CONTRACT_TYPES, SAFEHOUSE_UPGRADES, STORE_UPGRADES, ESTATES, FLOOR_PLANS, MAX_FLOORS, uid, clamp, randInt, randRange, pick, fmtTime, money,
 } from './data.js';
 import { makeEmployee, makeCandidate, createInitialState, normalizeState, makeContracts, freshDayStats } from './state.js';
 import {
   computeFinance, isEmployeeAvailable, employeeEffectiveEfficiency, wantedLevel, heistChance,
   heistRoomPlaced, bestCrewForRole, bestVehicleHeistBonus, warehouseBounds, itemUnlocked, isUniqueOwned,
   fleetSlots, fleetUpgradeCost, trainingCost, shelfCap, findMission, hasPerk, hurtDuration, goalProgress, candidateSlots, districtRivalStrength,
+  estateIndex, warehouseFloors, warehouseViewRadius, floorBuilt,
 } from './logic.js';
 import { HEIST_DISTRICTS } from './sim.js';
 
@@ -73,13 +74,13 @@ export const actionMethods = {
       if (!e.assignedTo) continue;
       const it = s.items.find((i) => i.uid === e.assignedTo);
       const d = it ? CATALOG_BY_ID[it.type] : null;
-      if (!it || !d || !(d.staff > 0) || it.active === false || ((it.level || 0) === 1 && !access)) {
+      if (!it || !d || !(d.staff > 0) || it.active === false || ((it.level || 0) >= 1 && !access)) {
         e.assignedTo = null; changed++;
       }
     }
     const stations = s.items.filter((it) => {
       const d = CATALOG_BY_ID[it.type];
-      return d && d.staff > 0 && it.active !== false && !((it.level || 0) === 1 && !access);
+      return d && d.staff > 0 && it.active !== false && !((it.level || 0) >= 1 && !access);
     });
     stations.sort((a, b) => {
       const da = CATALOG_BY_ID[a.type], db = CATALOG_BY_ID[b.type];
@@ -280,13 +281,13 @@ export const actionMethods = {
     if (!item) return false;
     const def = CATALOG_BY_ID[item.type];
     if (!def) return false;
-    if (def.platform && this.state.items.some((it) => it.uid !== uid && (it.level || 0) === 1)) {
+    if (def.platform && s.items.some((it) => it.uid !== uid && (it.level || 0) === 1 && !floorBuilt(s, 1))) {
       this.toast('Remove the upper-level objects before selling this Loft Deck.', 'warn'); return false;
     }
     if (def.levelAccess) {
       const others = s.items.filter((it) => it.uid !== uid && CATALOG_BY_ID[it.type] && CATALOG_BY_ID[it.type].levelAccess);
-      if (!others.length && s.items.some((it) => it.uid !== uid && (it.level || 0) === 1)) {
-        this.toast('Upper-level objects need level access. Sell them first.', 'warn'); return false;
+      if (!others.length && s.items.some((it) => it.uid !== uid && (it.level || 0) >= 1)) {
+        this.toast('Upper-floor objects need a Staircase or Elevator. Sell or move them first.', 'warn'); return false;
       }
     }
     const refund = itemSellValue(def, item.levelUp || 1);
@@ -1481,10 +1482,60 @@ export const actionMethods = {
     s.expansions.push(id);
     s.tutorial.expand = true;
     this.rebuildWarehouseShell();
-    this.cam.radius = clamp(52 + s.expansions.length * 2, 52, 78);
+    this.cam.radius = warehouseViewRadius(s);
     this.autoAssign(false);
     this.addLog(`Warehouse expanded: ${def.name} built for $${def.cost.toLocaleString()}.`, 'build');
     this.toast(`${def.name} added to the warehouse.`, 'success');
+    this.emit('sound', 'upgrade');
+    this.finance = computeFinance(s, this.simTime);
+    this.emit('state:major');
+    return true;
+  },
+
+  // Real estate: move into the next bigger warehouse. Placed objects come along.
+  buyEstate(id) {
+    const s = this.state;
+    const cur = estateIndex(s);
+    const idx = ESTATES.findIndex((e) => e.id === id);
+    if (idx < 0) return false;
+    const def = ESTATES[idx];
+    if (idx <= cur) { this.toast(`You already own the ${ESTATES[cur].name}.`, 'info'); return false; }
+    if (idx !== cur + 1) { this.toast(`Buy the ${ESTATES[cur + 1].name} first. Real estate moves up one step at a time.`, 'warn'); return false; }
+    if ((def.reqTier || 0) > s.tier) { this.toast(`${def.name} requires the ${PRESTIGE_TIERS[def.reqTier].name} prestige tier.`, 'warn'); return false; }
+    if (!this.payMoney(def.cost)) { this.toast(`Not enough money. ${def.name} costs $${def.cost.toLocaleString()}.`, 'error'); this.emit('sound', 'error'); return false; }
+    s.estate = idx;
+    s.tutorial.expand = true;
+    this.rebuildWarehouseShell();
+    const c = this.centerOfWarehouse();
+    this.cam.target.set(c.x, 0.9, c.z + 0.4);
+    this.cam.radius = warehouseViewRadius(s);
+    this.autoAssign(false);
+    this.updateSelectionRing();
+    this.addLog(`Real estate: moved into the ${def.name} for $${def.cost.toLocaleString()}. New floor: ${def.halfW * 2} × ${def.depth + 15} m.`, 'build');
+    this.toast(`${def.name} is yours. Bigger floor space unlocked. Your objects came with you.`, 'success');
+    this.emit('sound', 'upgrade');
+    this.finance = computeFinance(s, this.simTime);
+    this.emit('state:major');
+    return true;
+  },
+
+  // Real estate: add the next story above the current top floor (up to 6 stories).
+  buyFloor() {
+    const s = this.state;
+    const stories = warehouseFloors(s);
+    if (stories >= MAX_FLOORS) { this.toast(`The warehouse already has all ${MAX_FLOORS} stories.`, 'info'); return false; }
+    const plan = FLOOR_PLANS.find((p) => p.floor === stories + 1);
+    if (!plan) return false;
+    if ((plan.reqTier || 0) > s.tier) { this.toast(`Floor ${plan.floor} requires the ${PRESTIGE_TIERS[plan.reqTier].name} prestige tier.`, 'warn'); return false; }
+    if (!this.payMoney(plan.cost)) { this.toast(`Not enough money. Floor ${plan.floor} costs $${plan.cost.toLocaleString()}.`, 'error'); this.emit('sound', 'error'); return false; }
+    s.floors = plan.floor;
+    s.tutorial.expand = true;
+    this.rebuildWarehouseShell();
+    this.autoAssign(false);
+    this.updateSelectionRing();
+    const hasAccess = s.items.some((it) => { const d = CATALOG_BY_ID[it.type]; return d && d.levelAccess; });
+    this.addLog(`Real estate: floor ${plan.floor} built for $${plan.cost.toLocaleString()}. The warehouse now has ${s.floors} stories.`, 'build');
+    this.toast(`Floor ${plan.floor} is built. Press L while placing an object to pick a floor.${hasAccess ? '' : ' Place a Staircase or Elevator so crew can use upper floors.'}`, 'success');
     this.emit('sound', 'upgrade');
     this.finance = computeFinance(s, this.simTime);
     this.emit('state:major');
@@ -1743,7 +1794,7 @@ export const actionMethods = {
     const arr = this.getLayouts();
     const layout = {
       id: uid('layout'), name: ((name || '').trim() || `Layout ${arr.length + 1}`).slice(0, 32), savedAt: Date.now(), tier: s.tier,
-      expansions: [...s.expansions], items: JSON.parse(JSON.stringify(s.items)),
+      expansions: [...s.expansions], estate: estateIndex(s), floors: warehouseFloors(s), items: JSON.parse(JSON.stringify(s.items)),
     };
     arr.unshift(layout);
     if (!this.writeLayouts(arr)) { this.toast('Could not save layout: storage is full.','error'); return null; }
@@ -1772,8 +1823,10 @@ export const actionMethods = {
       buy += d.price;
     }
     const missingExp = (layout.expansions || []).filter((id) => !s.expansions.includes(id));
+    const missingEstate = (layout.estate || 0) > estateIndex(s);
+    const missingFloors = (layout.floors || 1) > warehouseFloors(s);
     const net = buy - refund;
-    return { count: (layout.items || []).length, buy, refund, net, locked, missingExp, ok: locked.length === 0 && missingExp.length === 0 && this.canPay(Math.max(0, net)) };
+    return { count: (layout.items || []).length, buy, refund, net, locked, missingExp, missingEstate, missingFloors, ok: locked.length === 0 && missingExp.length === 0 && !missingEstate && !missingFloors && this.canPay(Math.max(0, net)) };
   },
 
   applyLayout(id) {
@@ -1785,6 +1838,8 @@ export const actionMethods = {
       const names = pv.missingExp.map((x) => { const e = EXPANSIONS.find((ex) => ex.id === x); return e ? e.name : x; });
       this.toast(`Buy the missing expansions first: ${names.join(', ')}.`, 'warn'); return false;
     }
+    if (pv.missingEstate) { this.toast('This layout needs a bigger warehouse. Buy the warehouse upgrade in Real Estate first.', 'warn'); return false; }
+    if (pv.missingFloors) { this.toast(`This layout needs ${layout.floors} stories. Build the missing floors in Real Estate first.`, 'warn'); return false; }
     if (pv.locked.length) { this.toast(`Locked at your prestige tier: ${pv.locked.slice(0, 2).join(', ')}.`, 'warn'); return false; }
     if (!this.canPay(Math.max(0, pv.net))) { this.toast(`Loading "${layout.name}" needs $${Math.max(0, pv.net).toLocaleString()} after selling the current layout.`, 'error'); this.emit('sound', 'error'); return false; }
     if (s.pendingEnforcement) { this.toast('Deal with the police before rebuilding the warehouse.', 'warn'); return false; }
@@ -1817,7 +1872,7 @@ export const actionMethods = {
       const c = this.centerOfWarehouse();
       this.cam.target.set(c.x, 0.9, c.z + 0.4);
       this.cam.yaw = -0.62; this.cam.pitch = 0.96;
-      this.cam.radius = clamp(52 + this.state.expansions.length * 2, 52, 78);
+      this.cam.radius = warehouseViewRadius(this.state);
     } else {
       this.exp.yaw = Math.PI + 0.2; this.exp.pitch = 0.36;
       this.exp.radius = this.player.inVehicle ? 9.6 : 7.2;

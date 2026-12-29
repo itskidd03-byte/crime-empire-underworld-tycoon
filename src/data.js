@@ -7,6 +7,8 @@ export const GAME_TITLE = 'CRIME EMPIRE';
 export const CITY_NAME = 'Vesper City';
 export const DAY_LENGTH = 420; // real seconds in one game day
 export const LOFT_Y = 4.0;
+export const FLOOR_H = 4.0; // clear height of each upper story
+export const MAX_FLOORS = 6; // stories in the tallest warehouse
 export const SAVE_KEY = 'crime-empire-save-v1';
 export const LAYOUT_KEY = 'crime-empire-layouts-v1';
 
@@ -84,6 +86,26 @@ export const EXPANSIONS = [
   { id: 'east2', name: 'East Dock Extension', code: 'E2', desc: 'Add 10 m on the east side.', dx: 10, dz: 0, cost: 110000, reqTier: 3 },
   { id: 'west2', name: 'West Depot Extension', code: 'W2', desc: 'Add 8 m on the west side.', dx: -8, dz: 0, cost: 150000, reqTier: 5 },
   { id: 'north2', name: 'Deep North Bay', code: 'N2', desc: 'Add 12 m of deep storage.', dx: 0, dz: 12, cost: 240000, reqTier: 7 },
+];
+
+// --- Real estate: bigger warehouses -------------------------------------------
+// The loading gate always stays on the south side (zMax = 15). A bigger property adds width on
+// both sides and depth to the north. Your placed objects stay where they are.
+export const ESTATES = [
+  { id: 'shed', name: 'Starter Shed', code: 'W0', halfW: 20, depth: 15, cost: 0, reqTier: 0, desc: 'The starter warehouse in the Industrial District. 40 × 30 m floor.' },
+  { id: 'depot', name: 'Depot Warehouse', code: 'W1', halfW: 28, depth: 21, cost: 150000, reqTier: 1, desc: 'Move into the depot next door. A 56 × 36 m floor: 16 m wider and 6 m deeper. Every object comes with you.' },
+  { id: 'harbor', name: 'Harbor Warehouse', code: 'W2', halfW: 38, depth: 30, cost: 380000, reqTier: 3, desc: 'A 76 × 45 m harbor warehouse. Room for a full production line on every floor.' },
+  { id: 'terminal', name: 'Port Freight Terminal', code: 'W3', halfW: 48, depth: 40, cost: 850000, reqTier: 6, desc: 'A 96 × 55 m freight terminal. The biggest warehouse in Vesper City.' },
+];
+
+// --- Real estate: extra floors -------------------------------------------------
+// The warehouse starts with 1 story. Each plan adds the next floor, up to 6 stories.
+export const FLOOR_PLANS = [
+  { floor: 2, cost: 60000, reqTier: 0, desc: 'Pour a steel-concrete deck across the whole warehouse. Opens floor 2 for objects and stations.' },
+  { floor: 3, cost: 120000, reqTier: 1, desc: 'Add the third story with its full floor deck.' },
+  { floor: 4, cost: 220000, reqTier: 2, desc: 'Add the fourth story with its full floor deck.' },
+  { floor: 5, cost: 380000, reqTier: 4, desc: 'Add the fifth story with its full floor deck.' },
+  { floor: 6, cost: 600000, reqTier: 6, desc: 'Add the sixth and top story. The warehouse is now a 6-story tower.' },
 ];
 
 // --- Item catalog -------------------------------------------------------------
@@ -199,9 +221,9 @@ export const CATALOG = [
   C('garage_door', 'Roller Garage Door', 'DOOR', 'structure', 'structure', 4000, 6.0, 0.4, 4.6, { tier: 1, desc: 'A 6 m industrial roller door. Decorative frame for a garage bay.' }),
   C('security_gate', 'Security Gate', 'GATE', 'structure', 'structure', 3200, 4.0, 0.6, 3.2, { tier: 2, desc: 'A 4 m steel gate with warning light. -4% raid chance.' , bonus: { raid: 0.04 } }),
   C('pillar', 'Steel Pillar', 'PILL', 'structure', 'structure', 350, 0.8, 0.8, 4.2, { tier: 0, desc: 'A riveted support column.' }),
-  C('staircase', 'Steel Staircase', 'STRS', 'structure', 'structure', 2500, 2.4, 4.4, 4.0, { tier: 0, levelAccess: true, desc: 'Access to upper loft decks. Required for staffed upper-level stations.' }),
-  C('elevator', 'Freight Elevator', 'LIFT', 'structure', 'structure', 12000, 2.2, 2.2, 4.2, { tier: 2, levelAccess: true, desc: 'A compact freight lift. Also provides access to upper loft decks.' }),
-  C('loft_deck', 'Loft Deck', 'LOFT', 'structure', 'structure', 9000, 10.0, 6.0, 0.35, { platform: true, desc: 'A 10×6 m elevated steel deck at 4 m. Switch placement level to UPPER to build on it.' }),
+  C('staircase', 'Steel Staircase', 'STRS', 'structure', 'structure', 2500, 2.4, 4.4, 4.0, { tier: 0, levelAccess: true, desc: 'Access to upper floors. Required for objects and staffed stations above the ground floor.' }),
+  C('elevator', 'Freight Elevator', 'LIFT', 'structure', 'structure', 12000, 2.2, 2.2, 4.2, { tier: 2, levelAccess: true, desc: 'A compact freight lift. Also gives access to every upper floor.' }),
+  C('loft_deck', 'Loft Deck', 'LOFT', 'structure', 'structure', 9000, 10.0, 6.0, 0.35, { platform: true, desc: 'A 10×6 m elevated steel deck at 4 m. On a 1-story warehouse, switch placement level to UPPER to build on it.' }),
   C('floor_pad', 'Painted Floor Pad', 'PAD', 'structure', 'decor', 300, 4.0, 3.0, 0.04, { noCollide: true, desc: 'A 4×3 m painted floor section. Customise the floor colour.' }),
 
   // ------------------------------ SECURITY -----------------------------------
@@ -220,7 +242,7 @@ export const SHOP_TABS = [
   { id: 'furniture', label: 'Furniture', glyph: '▤' },
   { id: 'structure', label: 'Build', glyph: '▦' },
   { id: 'security', label: 'Security', glyph: '◎' },
-  { id: 'expand', label: 'Expand', glyph: '⤢' },
+  { id: 'expand', label: 'Real Estate', glyph: '⤢' },
 ];
 
 // --- Heists -------------------------------------------------------------------

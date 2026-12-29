@@ -2,12 +2,13 @@ import {
   CATALOG, CATALOG_BY_ID, SHOP_TABS, PRESTIGE_TIERS, RANKS, EXPANSIONS, HEISTS, HEIST_DIFFICULTIES, HEIST_ROLES, GEAR,
   OFFICIALS, FAVORS, GIFT_COST, VEHICLES, VEHICLE_BY_ID, VEHICLE_PAINTS, VEHICLE_UPGRADES, MAX_UPGRADE_LEVEL, DISTRICTS_BY_ID,
   RIVALS_BY_ID, STOCK_META, STATION_STOCK, DAY_LENGTH, HEAT_THRESHOLDS, WANTED_LABELS, SPECIALIZATIONS, SPEC_COLORS, QUALITY_PRESETS,
-  SAVE_KEY, TRAINING, FLEET_UPGRADES, FLEET_MAX_LEVEL, CREW_TRAITS, GOALS, SAFEHOUSE_UPGRADES, STORE_UPGRADES, money, clamp, fmtTime, pick, uid,
+  SAVE_KEY, TRAINING, FLEET_UPGRADES, FLEET_MAX_LEVEL, CREW_TRAITS, GOALS, SAFEHOUSE_UPGRADES, STORE_UPGRADES, ESTATES, FLOOR_PLANS, MAX_FLOORS, money, clamp, fmtTime, pick, uid,
 } from './data.js';
 import {
   computeFinance, isEmployeeAvailable, employeeEffectiveEfficiency, wantedLevel, wantedInfo, heistChance, bestCrewForRole,
   heistRoomPlaced, itemUnlocked, isUniqueOwned, heatGainMult, bestVehicleHeistBonus,
   fleetSlots, fleetUpgradeCost, trainingCost, shelfCap, heistEscapeChance, findMission, goalProgress, hasPerk,
+  estateIndex, warehouseFloors,
 } from './logic.js';
 import { itemUpgradeCost, itemSellValue, MAX_ITEM_LEVEL } from './actions.js';
 import { HEIST_DISTRICTS } from './sim.js';
@@ -197,19 +198,58 @@ export function initUI(game) {
       <div class="exp-row">${owned ? '<span class="tag good">BUILT</span>' : `<span class="item-price ${afford && reqOk ? '' : 'no'}">$${e.cost.toLocaleString()}</span><button class="btn sm ${afford && reqOk ? 'gold' : ''}" data-action="buy-expansion" data-id="${e.id}" ${!reqOk ? 'disabled' : ''}>${reqOk ? 'BUILD' : 'LOCKED'}</button>`}</div></div>`;
   }
 
+  function estateHtml(e, s, cur) {
+    const idx = ESTATES.indexOf(e);
+    const owned = idx <= cur;
+    const next = idx === cur + 1;
+    const reqOk = (e.reqTier || 0) <= s.tier;
+    const afford = game.canPay(e.cost);
+    const reqName = reqOk ? '' : ` · Requires ${PRESTIGE_TIERS[e.reqTier].name}`;
+    const first = next ? '' : ` · Buy the ${ESTATES[cur + 1].name} first`;
+    const size = `${e.halfW * 2} × ${e.depth + 15} m floor`;
+    let row;
+    if (owned) row = '<span class="tag good">OWNED</span>';
+    else if (next) row = `<span class="item-price ${afford && reqOk ? '' : 'no'}">$${e.cost.toLocaleString()}</span><button class="btn sm ${afford && reqOk ? 'gold' : ''}" data-action="buy-estate" data-id="${e.id}" ${!reqOk ? 'disabled' : ''}>${reqOk ? 'BUY' : 'LOCKED'}</button>`;
+    else row = `<span class="item-price no">$${e.cost.toLocaleString()}</span><span class="tag">LOCKED</span>`;
+    return `<div class="exp-card ${owned ? 'done' : ''}"><b>${esc(e.name)} <span class="muted">· ${size}</span></b><small>${esc(e.desc)}${owned ? '' : reqName + first}</small>
+      <div class="exp-row">${row}</div></div>`;
+  }
+
+  function floorPlanHtml(p, s, stories) {
+    const built = stories >= p.floor;
+    const next = stories + 1 === p.floor;
+    const reqOk = (p.reqTier || 0) <= s.tier;
+    const afford = game.canPay(p.cost);
+    const reqName = reqOk ? '' : ` · Requires ${PRESTIGE_TIERS[p.reqTier].name}`;
+    let row;
+    if (built) row = '<span class="tag good">BUILT</span>';
+    else if (next) row = `<span class="item-price ${afford && reqOk ? '' : 'no'}">$${p.cost.toLocaleString()}</span><button class="btn sm ${afford && reqOk ? 'gold' : ''}" data-action="buy-floor" ${!reqOk ? 'disabled' : ''}>${reqOk ? 'BUILD' : 'LOCKED'}</button>`;
+    else row = `<span class="item-price no">$${p.cost.toLocaleString()}</span><span class="tag">BUILD FLOOR ${p.floor - 1} FIRST</span>`;
+    return `<div class="exp-card ${built ? 'done' : ''}"><b>Floor ${p.floor} <span class="muted">· story ${p.floor} of ${MAX_FLOORS}</span></b><small>${esc(p.desc)}${built ? '' : reqName}</small>
+      <div class="exp-row">${row}</div></div>`;
+  }
+
   function renderShop(force = false) {
     const wrap = $('shop'); if (!wrap) return;
     if (game.mode !== 'build') { wrap.classList.add('hidden'); return; }
     wrap.classList.remove('hidden');
     const s = game.state, tab = S.tab;
-    if (!force && S._shopKey === tab + '|' + s.tier + '|' + s.expansions.length + '|' + s.cash) return;
-    S._shopKey = tab + '|' + s.tier + '|' + s.expansions.length + '|' + s.cash;
+    const shopKey = tab + '|' + s.tier + '|' + s.expansions.length + '|' + warehouseFloors(s) + '|' + estateIndex(s) + '|' + s.cash;
+    if (!force && S._shopKey === shopKey) return;
+    S._shopKey = shopKey;
     const oldList = $('shop-list'); const sc = oldList ? oldList.scrollTop : S.shopScroll;
     const head = `<div class="panel-h"><h3>WAREHOUSE SHOP</h3><small>Pick an object, then place it anywhere</small></div>
       <div class="shop-tabs">${SHOP_TABS.map((t) => `<button class="shop-tab ${t.id === tab ? 'on' : ''}" data-action="shop-tab" data-tab="${t.id}">${t.glyph} ${esc(t.label)}</button>`).join('')}</div>`;
     let listHtml = '';
     if (tab === 'expand') {
-      listHtml = `<div class="shop-note">Extend the warehouse shell. Every new bay opens more free floor space. Upper levels need a Loft Deck and a Staircase or Elevator.</div>` + EXPANSIONS.map((e) => expansionHtml(e, s)).join('');
+      const cur = estateIndex(s), stories = warehouseFloors(s);
+      const est = ESTATES[cur];
+      listHtml = `<div class="shop-note">REAL ESTATE: buy a bigger warehouse, add floors up to 6 stories, or weld on extra bays. A bigger warehouse keeps every object you placed. Upper floors need a Staircase or Elevator.</div>`
+        + `<div class="shop-cat">YOUR PROPERTY</div>`
+        + `<div class="exp-card done"><b>${esc(est.name)}</b><small>Floor ${est.halfW * 2} × ${est.depth + 15} m · ${stories} of ${MAX_FLOORS} stories built</small><div class="exp-row"><span class="tag good">OWNED</span><span class="muted">Head to build mode and press L to place objects on another floor.</span></div></div>`
+        + `<div class="shop-cat">BIGGER WAREHOUSES</div>` + ESTATES.slice(1).map((e) => estateHtml(e, s, cur)).join('')
+        + `<div class="shop-cat">FLOORS · ${stories} / ${MAX_FLOORS} STORIES</div>` + FLOOR_PLANS.map((p) => floorPlanHtml(p, s, stories)).join('')
+        + `<div class="shop-cat">SHELL WINGS</div>` + EXPANSIONS.map((e) => expansionHtml(e, s)).join('');
     } else {
       const items = CATALOG.filter((d) => d.cat === tab);
       const groups = {};
@@ -222,6 +262,11 @@ export function initUI(game) {
     }
     wrap.innerHTML = head + `<div class="shop-list" id="shop-list">${listHtml}</div>`;
     const nl = $('shop-list'); if (nl) nl.scrollTop = sc;
+  }
+
+  function floorLabel(level, s) {
+    if (!level) return 'GROUND';
+    return warehouseFloors(s) > 1 ? `FLOOR ${level + 1}` : 'UPPER +4m';
   }
 
   function renderPlacement() {
@@ -237,13 +282,13 @@ export function initUI(game) {
     const deg = ((Math.round((pl.rot || 0) * 180 / Math.PI) % 360) + 360) % 360;
     barEl.className = pl.valid ? (pl.overlap ? 'warn' : 'valid') : 'invalid';
     barEl.innerHTML = `
-      <div class="pb-top"><b>${pl.isNew ? 'PLACING' : 'MOVING'}: ${esc(d.name)}</b><span class="pb-pos">X ${pl.x.toFixed(1)} · Z ${pl.z.toFixed(1)} · ${deg}° · ${pl.level === 1 ? 'UPPER +4m' : 'GROUND'}${pl.y ? ' · H ' + Number(pl.y).toFixed(2) : ''}</span></div>
+      <div class="pb-top"><b>${pl.isNew ? 'PLACING' : 'MOVING'}: ${esc(d.name)}</b><span class="pb-pos">X ${pl.x.toFixed(1)} · Z ${pl.z.toFixed(1)} · ${deg}° · ${floorLabel(pl.level, s)}${pl.y ? ' · H ' + Number(pl.y).toFixed(2) : ''}</span></div>
       <div class="pb-state">${status} <span class="muted"> ${esc(d.desc || '')}</span></div>
       <div class="pb-row">
         <button data-action="pb-rot-l" title="Rotate -15°">⟲ 15°</button>
         <button data-action="pb-rot-r" title="Rotate +15°">⟳ 15°</button>
         ${d.heightAdjust ? '<button data-action="pb-h-up" title="Raise height (])">▲ H</button><button data-action="pb-h-dn" title="Lower height ([)">▼ H</button>' : ''}
-        ${d.levelAccess || d.platform ? '' : `<button data-action="pb-level" class="${pl.level === 1 ? 'on' : ''}" title="Toggle level (L)">LEVEL: ${pl.level === 1 ? 'UPPER' : 'GROUND'}</button>`}
+        ${d.levelAccess || d.platform ? '' : `<button data-action="pb-level" class="${pl.level > 0 ? 'on' : ''}" title="Next floor (L)">LEVEL: ${pl.level === 0 ? 'GROUND' : (warehouseFloors(s) > 1 ? 'FLOOR ' + (pl.level + 1) : 'UPPER')}</button>`}
         <button data-action="pb-grid" class="${s.settings.gridSnap ? 'on' : ''}" title="Grid snapping (G)">GRID ${s.settings.gridSnap ? 'ON' : 'OFF'}</button>
         <button data-action="pb-free" class="${s.settings.freePlacement ? 'on' : ''}" title="Free placement (H)">FREE ${s.settings.freePlacement ? 'ON' : 'OFF'}</button>
         <span class="pb-cost">${pl.isNew ? '$' + d.price.toLocaleString() : 'MOVE · FREE'}</span>
@@ -818,7 +863,7 @@ export function initUI(game) {
         <div class="card"><small class="muted">NEXT TIER</small><div class="big-num">${next ? esc(next.name) : 'MAX'}</div><small class="muted">${next ? `Needs ${next.pp} PP total` : 'Every title earned'}</small></div>
         <div class="card"><small class="muted">EMPIRE VALUE</small><div class="big-num good-t">${money(f.empireValue)}</div><small class="muted">Business ${money(f.businessValue)} · stock ${money(f.stockValue)}</small></div>
       </div>
-      ${next ? `<div class="banner ${can ? 'ok' : ''}"><span>${nextLine}</span></div><div class="grid2" style="margin-bottom:10px"><div class="card"><b class="gold-t">RESETS ON PRESTIGE</b><div class="muted" style="line-height:1.5;margin-top:3px">Warehouse objects and expansions · crew and candidates · cash and bank (replaced by ${'$' + next.startCash.toLocaleString()}) · vehicles (starter sedan only) · stock, gear, heat, rivals and districts · heists in progress</div></div><div class="card"><b class="good-t">STAYS WITH YOU</b><div class="muted" style="line-height:1.5;margin-top:3px">Prestige tier and leftover PP · your 10% stronger organization · official relationships and allies · reputation · settings · saved layouts and lifetime earnings</div></div></div>` : ''}
+      ${next ? `<div class="banner ${can ? 'ok' : ''}"><span>${nextLine}</span></div><div class="grid2" style="margin-bottom:10px"><div class="card"><b class="gold-t">RESETS ON PRESTIGE</b><div class="muted" style="line-height:1.5;margin-top:3px">Warehouse property, floors, objects and expansions · crew and candidates · cash and bank (replaced by ${'$' + next.startCash.toLocaleString()}) · vehicles (starter sedan only) · stock, gear, heat, rivals and districts · heists in progress</div></div><div class="card"><b class="good-t">STAYS WITH YOU</b><div class="muted" style="line-height:1.5;margin-top:3px">Prestige tier and leftover PP · your 10% stronger organization · official relationships and allies · reputation · settings · saved layouts and lifetime earnings</div></div></div>` : ''}
       ${S.confirmPrestige && can && next ? `<div class="banner bad"><span><b>Confirm prestige:</b> the warehouse is reset and you restart as <b>${esc(next.name)}</b> with ${money(next.startCash)} and ${pool - next.pp} PP left over. This cannot be undone.</span><div class="row"><button class="btn sm" data-action="prestige-cancel">CANCEL</button><button class="btn sm danger" data-action="prestige-confirm">YES, PRESTIGE NOW</button></div></div>` : ''}
       <div class="row" style="margin-bottom:12px">${next ? `<button class="btn gold" style="padding:11px 24px;font-size:14px" data-action="prestige" ${can ? '' : 'disabled'}>★ PRESTIGE TO ${esc(next.name.toUpperCase())} · ${pool}/${next.pp} PP</button>` : ''}<span class="muted">Gain PP from empire value, heist and business earnings, and controlled districts. Unlocks: prestige rooms (tier 2+), Captain (tier 3+), armored & luxury cars, new heists, and every multiplier below.</span></div>
       <h3 class="sec-h">PRESTIGE TIERS <small>Every tier unlocks real items, ranks, vehicles, heists or rooms</small></h3>
@@ -901,6 +946,8 @@ export function initUI(game) {
       const pv = game.layoutPreview(l);
       const reasons = [];
       if (pv.missingExp.length) reasons.push('needs expansions: ' + pv.missingExp.map((x) => { const e = EXPANSIONS.find((ex) => ex.id === x); return e ? e.name : x; }).join(', '));
+      if (pv.missingEstate) reasons.push('needs a bigger warehouse');
+      if (pv.missingFloors) reasons.push(`needs ${l.floors} stories`);
       if (pv.locked.length) reasons.push('locked: ' + pv.locked.slice(0, 2).join(', '));
       const netTxt = pv.net > 0 ? `needs ${money(pv.net)} net` : pv.net < 0 ? `refund ${money(-pv.net)} net` : 'even swap';
       const loadDisabled = !pv.ok;
@@ -937,7 +984,7 @@ export function initUI(game) {
       <h3 class="sec-h">CONTROLS</h3>
       <div class="keys-grid">
         <div><kbd>B</kbd> Build / Explore mode</div><div><kbd>LMB</kbd> Select or place object</div><div><kbd>RMB</kbd> Drag: orbit / pan camera</div><div><kbd>Wheel</kbd> Zoom</div>
-        <div><kbd>R</kbd> Rotate ghost 15°</div><div><kbd>Shift</kbd>+<kbd>R</kbd> Rotate -15°</div><div><kbd>[</kbd> <kbd>]</kbd> Lower / raise height</div><div><kbd>L</kbd> Ground / upper level</div>
+        <div><kbd>R</kbd> Rotate ghost 15°</div><div><kbd>Shift</kbd>+<kbd>R</kbd> Rotate -15°</div><div><kbd>[</kbd> <kbd>]</kbd> Lower / raise height</div><div><kbd>L</kbd> Next floor / ground</div>
         <div><kbd>G</kbd> Grid snap on / off</div><div><kbd>H</kbd> Free placement on / off</div><div><kbd>Enter</kbd> Confirm placement</div><div><kbd>X</kbd> Cancel placement</div>
         <div><kbd>WASD</kbd> Pan camera / walk</div><div><kbd>Q</kbd> <kbd>E</kbd> Orbit camera</div><div><kbd>Shift</kbd> Sprint / run</div><div><kbd>F</kbd> Enter / exit vehicle</div>
         <div><kbd>E</kbd> Interact in city</div><div><kbd>Esc</kbd> Close menu / deselect</div><div><kbd>Arrows</kbd> Nudge ghost / move</div><div><kbd>Gamepad</kbd> Sticks + A/B/X/Y</div>
@@ -1341,6 +1388,8 @@ export function initUI(game) {
       case 'shop-tab': S.tab = el.dataset.tab; S._shopKey = null; renderChrome(); break;
       case 'shop-pick': game.startPlacement(id); break;
       case 'buy-expansion': game.buyExpansion(id); S._shopKey = null; renderChrome(); renderTop(); break;
+      case 'buy-estate': game.buyEstate(id); S._shopKey = null; renderChrome(); renderTop(); break;
+      case 'buy-floor': game.buyFloor(); S._shopKey = null; renderChrome(); renderTop(); break;
       case 'guide': {
         if (id === 'hire') openModal('gang');
         else if (id === 'stock') {
