@@ -1,0 +1,78 @@
+name: Sync real estate update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  sync-build-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download changed source files
+        run: |
+          curl -fsSL --retry 4 -A "Mozilla/5.0" -X POST -o /tmp/src.zip "https://temp.sh/QaFpB/estate-src.zip"
+          echo "2ad98dcc93345340d048bd4b78df64872fd838639504106b9847189df50028b3  /tmp/src.zip" | sha256sum -c -
+      - name: Unpack into the repository
+        run: |
+          unzip -q -o /tmp/src.zip -d /tmp/src
+          cp -a /tmp/src/. .
+      - name: Commit source
+        run: |
+          git config user.name "Crime Empire Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git checkout -- .github
+          git add -A
+          if git diff --cached --quiet; then echo "No source changes to commit"; else git commit -m "Add real estate: bigger warehouses and floors up to 6 stories"; fi
+          git push origin HEAD:main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ] && [ -n "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME/cmdline-tools" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | head -n 1)"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+          fi
+      - name: Build web site
+        run: |
+          npm ci
+          npm run build
+      - name: Build Android APK
+        run: |
+          npx cap add android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Add the APK to the site
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk dist/crime-empire-underworld-tycoon.apk
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: sync-build-deploy
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
